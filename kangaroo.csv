@@ -1,0 +1,6 @@
+G108 caseid,G108 sno,G108 name,G108 sex,G108 dob,G108 eventDate,G108 ken,G108 ward
+189,uuid1,Ndimangwa Fadhili,1,1983-05-06,2019-01-01,1,Baraa Ward
+191,uuid2,Valentina Bwire,2,1985-10-18,2019-01-01,2,Baraa Ward
+193,uuid3,Raheli Ndimangwa,2,2011-05-07,2019-01-03,3,Baraa Ward
+195,uuid4,Kezia Ndimangwa,2,2014-03-21,2019-01-05,,
+197,uuid5,This must be logged as error,1,2017-09-01,2019-01-07,4,Balaa Hili

@@ -1,0 +1,30 @@
+php -d memory_limit=32000M DHIS2PushApp.php --username ndimangwa --password Recycle#7Bin --host 127.0.0.1:8080/dhis --action CREATE_SCHEMA --prefix HSST03 --program "HSST03 COMMCARE TOOL" --stage "HSST03 COMMCARE STAGE" --input-file data/joined.files.csv --org-unit ward_name --precision 85 --batch 300 --event-date received_on
+
+
+php -d memory_limit=32000M DHIS2PushApp.php --username ndimangwa --password Recycle#7Bin --host 127.0.0.1:8080/dhis --action PUSH_DATA --prefix HSST03 --program "HSST03 COMMCARE TOOL" --stage "HSST03 COMMCARE STAGE" --input-file data/joined.files.csv --org-unit ward_name --precision 85 --batch 300 --event-date received_on
+
+
+
+
+
+php -d memory_limit=32000M DHIS2PushApp.php --username admin --password district --host zoomtong.co.tz:8080/dhis --action CREATE_SCHEMA --prefix HSST01 --program "HSST01 COMMCARE TOOL" --stage "HSST01 COMMCARE STAGE" --input-file data/joined.files.csv --org-unit ward_name --precision 85 --batch 300 --event-date received_on
+
+
+php -d memory_limit=32000M DHIS2PushApp.php --username admin --password district --host zoomtong.co.tz:8080/dhis --action PUSH_DATA --prefix HSST01 --program "HSST01 COMMCARE TOOL" --stage "HSST01 COMMCARE STAGE" --input-file data/joined.files.csv --org-unit ward_name --precision 85 --batch 300 --event-date received_on
+
+
+
+
+
+
+
+1. create tool DHIS2
+2. Data Elements , the entire structure of the tool 
+3. Push Data ,
+
+TAFUTENI KAZI SAUTI 2 , WATU KIBAO WATAMWAGWA
+
+
+
+
+NeZZr5uRRRd

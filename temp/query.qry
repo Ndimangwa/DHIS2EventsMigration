@@ -1,0 +1,2 @@
+php DHIS2PushApp.php --host http://zoomtong.co.tz:8080/dhis --prefix R100 --program "R100 REPORT TEST" --stage "R100 REPORT TEST" --input-file temp/temp_data.csv --org-unit ward --event-date received_on --precision 85 --batch 1 --username admin --password district --action CREATE_SCHEMA
+php DHIS2PushApp.php --host http://zoomtong.co.tz:8080/dhis --prefix R100 --program "R100 REPORT TEST" --stage "R100 REPORT TEST" --input-file temp/temp_data.csv --org-unit ward --event-date received_on --precision 85 --batch 1 --username admin --password district --action PUSH_DATA

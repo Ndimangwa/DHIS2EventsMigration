@@ -1,0 +1,143 @@
+<?php 
+require_once("colors/Colors.php");
+require_once("dhis2/DHISEngine.php");
+require_once("dhis2/Program.php");
+require_once("dhis2/ProgramStage.php");
+require_once("dhis2/ProgramStageSection.php");
+require_once("dhis2/DataElement.php");
+require_once("dhis2/OrganisationUnit.php");
+require_once("dhis2/Event.php");
+require_once("CSVFile.php");
+require_once("display/Display.php");
+require_once("algorithm/DHIS2PushAlgorithm.php");
+function c($string) {
+    $color1 = new Colors();
+    $larray1 = array();
+    $len = sizeof($larray1); $larray1[$len] = array(); $larray1[$len][0] = "purple"; $larray1[$len][1] = "yellow";
+    $len = sizeof($larray1); $larray1[$len] = array(); $larray1[$len][0] = "blue"; $larray1[$len][1] = "light_gray";
+    $len = sizeof($larray1); $larray1[$len] = array(); $larray1[$len][0] = null; $larray1[$len][1] = "cyan";
+    
+    $index = rand(0, $len-1);
+    return $color1->getColoredString($string, $larray1[$index][0], $larray1[$index][1]);
+}
+//Begin Code 
+if ((sizeof($argv) == 2) && ($argv[1] == "-h" || $argv[1] == "--help"))	{
+	echo "\n**************************************************************************************************************************";
+    echo "\n************************************************DHIS2PushApp**************************************************************";
+    echo "\n** This Program will push data from EXCEL File to DHIS2. Depending on the action specified in the --action, the program **";
+    echo "\n**  will either CREATE-SCHEMA or PUSH-DATA ; SCHEMA has to be created prior pushing of data                             **";
+    echo "\n**  Note: The two steps are run separate as DHIS2 beyond version 2.27 does not support ProgramStageDataElements         **";
+    echo "\n**                                                                                                                      **";
+    echo "\n** Syntanx is : php -d memory_limit=14000M DHIS2PushApp.php ".c("--username")." <username> ".c("--password")." <password> ".c("--host")." <host>   **";
+    echo "\n**                       ".c("--action")." <[CREATE_SCHEMA | PUSH_DATA]> [".c("--prefix")." <prefix>] ".c("--program")." <program>                 **";
+    echo "\n**                       ".c("--input-folder")." <folder> ".c("--registration-file")." <file> ".c("--track-column")." <column>                     **";
+    echo "\n**                       [".c("--org-unit-file")." <file>] ".c("--org-unit")." <column> ".c("--event-date")." <column>                             **";
+    echo "\n**                       [".c("--lookup-file")." <file> ".c("--lookup-search-column")." <column> ".c("--lookup-replace-column")." <column>]        **";
+    echo "\n**                       [".c("--precision")." <NUMBER>]  [".c("--batch")." <NUMBER>]                                                     **";
+    echo "\n**                                                                                                                      **";
+    echo "\n**  ".c("--username, -u")." : Your DHIS2 username                                                                                **";
+    echo "\n**  ".c("--password, -p")." : Your DHIS2 password                                                                                **";
+    echo "\n**  ".c("--host, -h, --hostname, --url")."  : Your address to your dhis2 server                                                  **";
+    echo "\n**  ".c("--action")." : The current action you want to perform, allowable values are CREATE_SCHEMA and PUSH_DATA                 **";
+    echo "\n**  ".c("--prefix")." : OPTIONAL,The prefix will be used to prepend to DataElements/TrackedAttribute,so they can be located easily             **";
+    echo "\n**  ".c("--program")." : This is the name of the DHIS2.Program or name of the tool  , ie HSST Tool                               **";
+    echo "\n**  ".c("--input-folder, -i")." : Name of the folder containing input files                                                      **";
+    echo "\n**  ".c("--registration-file")." : path and name of the registration file, not necessarly to be in the input-folder              **";
+    echo "\n**  ".c("--track-column")."  : This is a common column name in registration file and all files in the input-folder, this column- **";
+    echo "\n**                      -will be used by the system to link and track information                                       **";
+    echo "\n**  ".c("--org-unit-file")." :   OPTIONAL, This the path and the name of the file containing the org-units, if not specified-    **";
+    echo "\n**                          this will be the registration file                                                          **";
+    echo "\n**  ".c("--org-unit")." : Name of the field in the --org-unit-file having the reference to the organisationUnits                 **";
+    echo "\n**  ".c("--event-date")." : Name of the field in the input file having event-date                                                **";
+    echo "\n**  ".c("--lookup-file")." : OPTIONAL: The path and the name of the file, having correct naming of organisationUnits. If not spe-**";
+    echo "\n**                  -cified, no lookup will be done, the value will be as read in the --org-unit column                 **";
+    echo "\n**  ".c("--lookup-search-column").": OPTIONAL, must be specified if --lookup-file is present. Column which will match org-units -**";
+    echo "\n**                          as read from --org-unit-file, in the --org-unit column                                      **";
+    echo "\n**  ".c("--lookup-replace-column").": OPTIONAL, ,must be specifiee if --lookup-file is present. Column which will give the new  -**";
+    echo "\n**                              looked value                                                                            **";
+    echo "\n**  ".c("--precision")." : Accept Data Types if above specified precision in percentage. Precedence NUMBER, DATE, TEXT           **";
+    echo "\n**  ".c("--batch")." : Batch, how many records to push per transaction, between 1 to 1000, default is 100                        **";
+    echo "\n**                                                                                                                      **";
+    echo "\n** Example: php -d memory_limit=14000M DHIS2PushApp.php ".c("--username")." rockstar01 ".c("--password")." @!Ghbye& ".c("--host")." dhis.rockstar.org**";
+    echo "\n**                   ".c("--action")." CREATE_SCHEMA ".c("--prefix")." D100 ".c("--program")." \"Commcare HSST Data\" ".c("--input-folder data")."            **";
+    echo "\n**                  ".c("--registration-file")." data/registration.csv ".c("--track-column")." case-id ".c("--org-unit-file")." data/visit_info.csv**";
+    echo "\n**                  ".c("--org-unit")." Wards  ".c("--event-date")." visit_date ".c("--lookup-file")." temp/lookuptable.csv                        **";
+    echo "\n**                  ".c("--lookup-search-column")." id ".c("--lookup-replace-column")." name ".c("--batch")." 200 ".c("--precision")." 80                   **";
+    echo "\n**                                                                                                                      **";
+    echo "\n**                                               OR                                                                     **";
+    echo "\n** Example: php -d memory_limit=14000M DHIS2PushApp.php ".c("--username")." rockstar01 ".c("--password")." @!Ghbye& ".c("--host")." dhis.rockstar.org**";
+    echo "\n**                   ".c("--action")." PUSH_DATA ".c("--prefix")." D100 ".c("--program")." \"Commcare HSST Data\" ".c("--input-folder data")."                **";
+    echo "\n**                  ".c("--registration-file")." data/registration.csv ".c("--track-column")." case-id ".c("--org-unit-file")." data/visit_info.csv**";
+    echo "\n**                  ".c("--org-unit")." Wards  ".c("--event-date")." visit_date ".c("--lookup-file")." temp/lookuptable.csv                        **";
+    echo "\n**                  ".c("--lookup-search-column")." id ".c("--lookup-replace-column")." name ".c("--batch")." 200 ".c("--precision")." 80                   **";
+    echo "\n**                                                                                                                      **";
+    die("\n**************************************************************************************************************************\n");
+} 
+if (sizeof($argv) < 23) die("\nWrong Syntanx!!!! Kindly use \"php DHIS2PushApp.php --help\"\n");
+//Dealing with variables 
+$username = null;
+$password = null;
+$host = null;
+$action = null;
+$prefix = null;
+$program = null;
+$stage = null;
+$ifile = null;
+$orgUnit = null;
+$precision = 100;
+$batch = 100;
+$eventDate = null;
+//Now Extracting variables 
+for ($i = 1; $i < sizeof($argv) - 1; $i = $i + 2)  {
+    $control = $argv[$i];
+    $data = $argv[$i+1];
+    if (is_null($username) && ($control == "-u" || $control == "--username"))   {
+        $username = $data;
+    } else if (is_null($password) && ($control == "-p" || $control == "--password"))    {
+        $password = $data;
+    } else if (is_null($host) && ($control == "--host" || $control == "-h" || $control == "--hostname"))    {
+        $host = $data;
+    } else if (is_null($action) && ($control == "--action"))    {
+        $action = $data;
+    } else if (is_null($prefix) && ($control == "--prefix"))    {
+        $prefix = $data;
+    } else if (is_null($program) && ($control == "--program"))  {
+        $program = $data;
+    } else if (is_null($stage) && ($control == "--stage"))  {
+        $stage = $data;
+    } else if (is_null($ifile) && ($control == "--input-file" || $control == "-i")) {
+        $ifile = $data;
+    } else if (is_null($orgUnit) && ($control == "--org-unit"))   {
+        $orgUnit = $data;
+    } else if ($control == "--precision")  {
+        if (! is_numeric($data)) die("\nPrecision, must be number");
+        $precision = intval($data);
+    } else if ($control == "--batch")   {
+        if (! is_numeric($data)) die("\nBatch, must be number");
+        if (($data < 1) || ($data > 1000)) die("\nBatch, must be between 1 and 1000");
+        $batch = $data;
+    } else if (is_null($eventDate) && ($control == "--event-date")) {
+        $eventDate = $data;
+    }
+}
+//Checking variables 
+if (is_null($username)) die("\nUsername was not initialized");
+if (is_null($password)) die("\nPassword was not initialized");
+if (is_null($host)) die("\nHostname was not initialized");
+if (is_null($action)) die("\nAction was not initialized");
+if (is_null($prefix)) die("\nPrefix was not initialized");
+if (is_null($program)) die("\nProgram was not initialized");
+if (is_null($stage)) $stage = $program;
+if (is_null($ifile)) die("\nInput CSV File was not initialized");
+if (is_null($orgUnit)) die("\nOrgUnit is not initialized");
+if (is_null($eventDate)) die("\nEventDate is not initialized");
+//Validating the action
+if (! ($action == "CREATE_SCHEMA" || $action == "PUSH_DATA")) die("\nAction allowed values [CREATE_SCHEAM , PUSH_DATA]");
+//Now run the Algorithm 
+try {
+    DHIS2Push::execute($host, $username, $password, $action, $program, $stage, $prefix, $ifile, $orgUnit, $eventDate, $precision, $batch);
+} catch (Exception $e)  {
+    die($e->getMessage());
+}
+echo "\nDone Successful";
+?>

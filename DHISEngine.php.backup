@@ -1,0 +1,88 @@
+<?php 
+require_once("api.php");
+class DHISEngine {
+    /* Manipulates Schema fir DHIS2, ie DataElement etc 
+    DataFormat: JSON
+    */
+    private $username;
+    private $password;
+    private $url; //ie play.dhis2.org/demo/api/26/dataElements or ../dataElements/
+    public function __construct($url, $username, $password) {
+        $url .= "/";
+        $this->url = str_replace("//", "/", $url);
+        //Now url ends with /
+        $this->username = $username;
+        $this->password = $password;
+    }
+    public function add($data)  {
+        //return uuid 
+        $result = Curl::execute($this->url, $this->username, $this->password, "POST", $data);
+        $resultArr1 = json_decode($result, true);
+        $uuid = false;
+        if (is_null($resultArr1)) throw new Exception("Null Object were returned");
+        if (! isset($resultArr1['httpStatus'])) throw new Exception("Error, httpStatus not set");
+        $httpStatus = $resultArr1['httpStatus'];
+        if (! isset($resultArr1['httpStatusCode'])) throw new Exception("Error, httpStatusCode not set");
+        $httpStatusCode = $resultArr1['httpStatusCode'];
+        if (! isset($resultArr1['status'])) throw new Exception("Error, status not set");
+        $status = $resultArr1['status'];
+        if (! isset($resultArr1['response'])) throw new Exception("Error, response not set");
+        $response = $resultArr1['response'];
+        if ($httpStatus == "Created")   {
+            if (! isset($response['uid'])) throw new Exception("uid, not set");
+            $uuid = $response['uid'];
+        } else if ($httpStatus == "Conflict")   {
+            $message = "Error, Unknow Error has occured";
+            if (isset($response['errorReports']))   {
+                $dt = null;
+                foreach ($response['errorReports'] as $dtArr)   {
+                    if (isset($dtArr['message']))   {
+                        if (is_null($dt)) $dt = "";
+                        $dt .= " ".$dtArr['message'];
+                    }
+                }
+                if (! is_null($dt)) $message = $dt;
+            }
+            throw new Exception("Error, $message");
+               
+        } else {
+            throw new Exception("Error, [ $httpStatus ] , not defined");
+        }
+        return $uuid;
+    }
+    public function edit($uuid, $data)   {
+        //return edited uuid
+    }
+    public function delete($uuid) {
+        $url = $this->url;
+        $url .= $uuid;
+        $result = Curl::execute($this->url, $this->username, $this->password, "DELETE", false);
+        var_dump($result);
+    }
+    public function get($filter)    {
+        //will be appended to url , this is json too
+    }
+    public function find($name)  {
+        //return id given name
+        $filterArray1 = array();
+        $filterArray1['fields'] = "id";
+        $filterArray1['filter'] = "name:eq:$name";
+        $filterArray1['paging'] = "false";
+        $result = Curl::execute($this->url, $this->username, $this->password, "GET", $filterArray1);
+        $resultArr1 = json_decode($result, true);
+        $uuid = false;
+        if (is_null($resultArr1)) throw new Exception("Error, Null results returned");
+        $count = 0;
+        if (sizeof($resultArr1) != 1) throw new Exception("Error, None or Ambiguious results");
+        $resourceArray1 = null;
+        foreach ($resultArr1 as $resourceArray1) {}
+        if (is_null($resourceArray1)) throw new Exception("Error, Invalid Resource Array");
+        if (sizeof($resourceArray1) != 1) throw new Exception("Error, [ $name ] not found");
+        $uuidArray1 = null;
+        foreach ($resourceArray1 as $uuidArray1)    {}
+        if (is_null($uuidArray1)) throw new Exception("Error, Invalid Resource Array");
+        if (isset($uuidArray1['id'])) $uuid = $uuidArray1['id'];
+        return $uuid;
+    }
+}
+?>

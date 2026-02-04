@@ -1,0 +1,10 @@
+ 
+Push Data [] Attributes
+              0%             25%             50%             75%            100%
+Pushing EVENTs Data
+
+Processing file data/hiv.csv
+              0%             25%             50%             75%            100%
+Processing file data/malaria.csv
+              0%             25%             50%             75%            100%
+Done Successful

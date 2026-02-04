@@ -1,0 +1,46 @@
+{
+    "comments": "data-lookup: We need to lookup this, data-uuid: The returned value after lookup is an org-unit-id not a name, so no need to fetch from DHIS2",
+    "support-files":    {
+        "row-lookup": {
+            "lookup-file" : "supportfiles/namelookup/membernames.csv",
+            "lookup-compare-column": "name",
+            "allow-create": "0",
+            "precision": "85"
+        },
+        "column-lookup":  {
+            "lookup-file": "supportfiles/columnlookup/columnnames.csv",
+            "lookup-compare-column": "name",
+            "allow-create": "0",
+            "precision": "85"
+        }
+    },
+    "username": "ndimangwa",
+    "password": "Majengo@2019",
+    "host":"127.0.0.1:8080/dhis",
+    "program": "MATOLEO YA ZAKA NA SADAKA",
+    "event-date": [
+        {
+            "column": "tarehe_ya_matoleo"
+        }
+    ],
+    "event-date-limits":    {
+        "lower-limit": "2018-12-31",
+        "upper-limit": "2020-01-01",
+        "default-date": "2018-12-31"
+    },
+    "org-unit-structure":   {
+        "data-column": "NAME",
+        "data-lookup": "1",
+        "data-uuid": "0",
+        "level": "4",
+        "parent":   {
+            "data-column": "KUNDI",
+            "data-lookup": "1",
+            "data-uuid": "0",
+            "level": "3"
+        }
+    },
+    "error-file": "failed/failed.csv",
+    "input-file": "data/data.csv",
+    "batch": "20" 
+}

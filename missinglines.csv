@@ -1,0 +1,4 @@
+caseid,sno,name,sex,dob,eventDate,aeventDate,resultsM,beventDate,results,ward
+193,uuid3,Raheli Ndimangwa,2,2011-05-07,2019-01-03,2019-02-11,1,,,
+195,uuid4,Kezia Ndimangwa,2,2014-03-21,2019-01-05,,,,,
+197,uuid5,This must be logged as error,1,2017-09-01,2019-01-07,,,,,

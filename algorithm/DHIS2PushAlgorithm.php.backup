@@ -1,0 +1,842 @@
+ <?php 
+class DHIS2Push     {
+    public static $NUM = 3;
+    public static $DATETIME = 6;
+    public static $DATE = 7;
+    public static $TEXT = 11;
+    public static $LONGTEXT = 14;
+    public final static function getResourceNameFromFilename($filename, $prefix) {
+        $filename = $prefix." ".$filename;
+        //ie health.screening.csv must be health_screening_csv
+       // return strtolower(str_replace(",", "_", str_replace(" ", "_", str_replace(".", "_", $filename))));
+       return trim(strtolower(preg_replace('/[^a-zA-Z0-9_]/', '_', $filename)));
+    }
+    public final static function getProperDateTimeFormat($time) {
+        //Input format is yyyy-mm-dd hh:mm:ss
+        //Output format is yyyy-mm-ddThh:mm:ss.000 
+        $time = str_replace(" ", "T", trim($time));
+        return $time.".000";
+    }
+    public final static function convertDateTimeToDateOnly($time)  {
+       //Input format is yyyy-mm-dd hh:mm:ss
+        //Output format is yyyy-mm-dd
+        $time = str_replace(" ", "%", $time);
+        $timeArr = explode("%", $time);
+        return $timeArr[0]; 
+    }
+    public final static function adjustValueTypes($valueTypeDataLine1, $countTextDataLine1, $countNumberDataLine1, $countDateDataLine1, $precision) {
+        $headerLine1 = $valueTypeDataLine1->getHeaderLine();
+        if (is_null($headerLine1)) throw new Exception("Error, Empty headerline");
+        $headerArray1 = $headerLine1->getArray();
+        foreach ($headerArray1 as $header)  {
+            $max = 0;
+            $dataType = 0;
+            $notext = intval($countTextDataLine1->getValueAtColumn($header));
+            $nonumber = intval($countNumberDataLine1->getValueAtColumn($header));
+            $nodate = intval($countDateDataLine1->getValueAtColumn($header));
+            $total = $notext + $nonumber + $nodate;
+            if ($total == 0) continue; //Nothing to do as you will result in division by zero
+            //percentage 
+            $notext = ($notext * 100) / $total;
+            $nonumber = ($nonumber * 100) / $total;
+            $nodate = ($nodate * 100) / $total;
+            //echo "\n[total, notext, nonumber, nodate, precision] = [$total, $notext, $nonumber, $nodate, $precision]";
+            //Comparison 
+            if ($notext >= $precision)  {
+                if ($notext > $max) {
+                    $dataType = DHIS2Push::$TEXT;
+                    $max = $notext;
+                }
+            }
+            if ($nonumber >= $precision)    {
+                if ($nonumber > $max)  {
+                    $dataType = DHIS2Push::$NUM;
+                    $max = $nonumber;
+                }
+            }
+            if ($nodate >= $precision)  {
+                if ($nodate > $max)    {
+                    $dataType = DHIS2Push::$DATE;
+                    $max = $nodate;
+                }
+            }
+            //Now do.update
+            if ($dataType != 0) {
+                //Assign Changes 
+                $valueTypeDataLine1->setValueAtColumn($header, $dataType);
+            }
+        }
+        return $valueTypeDataLine1;
+    }
+    private final static function createSchema($url, $username, $password, $program, $prefix, $inputFolder, $registrationFile, $uniqueColumn, $trackedEntityId, $precision)  {
+        $createdDate = "2001-01-01"; //Fix a date before any push of data
+        //Type Array
+        $valueTypeArray1 = array();
+        $valueTypeArray1[DHIS2Push::$NUM] = "NUMBER";
+        $valueTypeArray1[DHIS2Push::$DATETIME] = "DATE"; //Issues with Datetime in DHIS2
+        $valueTypeArray1[DHIS2Push::$DATE] = "DATE";
+        $valueTypeArray1[DHIS2Push::$TEXT] = "TEXT";
+        $valueTypeArray1[DHIS2Push::$LONGTEXT] = "LONG_TEXT";
+        //TRACKER PART
+        $csvfile1 = new CSVFile($registrationFile, null, $prefix);
+        //Step 1: Working with TrackedEntityAttribute DataTypes
+        $headerLine1 = $csvfile1->getHeaderLine();
+        if (is_null($headerLine1)) throw new Exception("Algorithm, Empty HeaderLine were returned");
+        $valueTypeDataLine1 = DataLine::createDataLine($headerLine1, DHIS2Push::$NUM); //Initialized
+        $dataLines = $csvfile1->getDataLines();
+        if (is_null($dataLines)) throw new Exception("Algorithm, Empty DataLines were returned");
+        $headerArray1 = $headerLine1->getArray();
+        if (sizeof($headerArray1) == 0) throw new Exception("Algorithm, Empty Headers were returned");
+        $datasize = sizeof($dataLines);
+        $count = 0;
+        //We will use these three counters to decide, if the above precision we may correct the valueTypeDataLine1 at the end 
+        $countTextDataLine1 = DataLine::createDataLine($headerLine1, 0);
+        $countNumberDataLine1 = DataLine::createDataLine($headerLine1, 0);
+        $countDateDataLine1 = DataLine::createDataLine($headerLine1, 0);
+        echo "\nWorking: TrackedEntityAttribute DataTypes\n";
+        echo "\r".Display::progress($count, $datasize, 6, 16);
+        foreach ($dataLines as $dataLine1)  {
+            $count++;
+            echo "\r".Display::progress($count, $datasize, 6, 16);
+            foreach ($headerArray1 as $header)  {
+                $dataValue = $dataLine1->getValueAtColumn($header);
+                if (is_null($dataValue)) $dataValue = "";
+                $dataValue = trim($dataValue);
+                if ($dataValue == "" || $dataValue == "---") continue; //Do not count skip to judge 
+                $dataValueType = DHIS2Push::$NUM; //We might have empty
+                //NUM->DATETIME->DATE->TEXT 
+                if (is_numeric($dataValue)) {
+                    $dataValueType = DHIS2Push::$NUM;
+                    $countNumberDataLine1->setValueAtColumn($header, intval($countNumberDataLine1->getValueAtColumn($header)) + 1);
+                } else if (preg_match("/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/", $dataValue) === 1)    {
+                    $dataValueType = DHIS2Push::$DATETIME;
+                    $countDateDataLine1->setValueAtColumn($header, intval($countDateDataLine1->getValueAtColumn($header)) + 1);
+                } else if (preg_match("/^\d{4}-\d{2}-\d{2}$/", $dataValue) === 1)   {
+                    $dataValueType = DHIS2Push::$DATE;
+                    $countDateDataLine1->setValueAtColumn($header, intval($countDateDataLine1->getValueAtColumn($header)) + 1);
+                } else {
+                    $dataValueType = DHIS2Push::$TEXT;
+                    $countTextDataLine1->setValueAtColumn($header, intval($countTextDataLine1->getValueAtColumn($header)) + 1);
+                }
+                //Now update
+                if ($dataValueType > $valueTypeDataLine1->getValueAtColumn($header)) $valueTypeDataLine1->setValueAtColumn($header, $dataValueType);
+            }
+        }
+        //Now do Adjustments based on precision
+        $valueTypeDataLine1 = DHIS2Push::adjustValueTypes($valueTypeDataLine1, $countTextDataLine1, $countNumberDataLine1, $countDateDataLine1, $precision);
+        //Array to help putting things properly
+        //Step 2: Creating TrackedEntityAttribute if exists 
+        //We need to cache id and type
+        $trackedEntityAttributeArray1 = array();
+        $count = 0;
+        $datasize = sizeof($headerArray1);
+        echo "\nWorking: TrackedEntityAttribute Creation\n";
+        echo "\r".Display::progress($count, $datasize, 6, 16);
+        foreach ($headerArray1 as $header)  {
+            $count++;
+            echo "\r".Display::progress($count, $datasize, 6, 16);
+            $trackedEntityAttribute1 = new TrackedEntityAttribute($url, $username, $password);
+            $trackedEntityAttributeId = null;
+            try {
+                $trackedEntityAttributeId = $trackedEntityAttribute1->find($header);
+                //Now found, perhaps on the future we need to examine the dataTypes
+            } catch (Exception $e)  {
+                //Not Available, better we create it now
+                $dataArray1 = array();
+                $dataArray1['name'] = $header;
+                $dataArray1['created'] = $createdDate;
+                $dataArray1['shortName'] = substr($header, 0, 50);
+                $dataArray1['aggregationType'] = "NONE";
+                $valueType = $valueTypeDataLine1->getValueAtColumn($header);
+                $dataArray1['valueType'] = $valueTypeArray1[$valueType];
+                if ($valueType == DHIS2Push::$NUM) $dataArray1['aggregationType'] = "SUM";
+                //We might have a uniqueColumn
+                if (! is_null($uniqueColumn) && ($uniqueColumn == $header)) {
+                    //Increases server load
+                    //$dataArray1['unique'] = 'true';
+                    //$dataArray1['orgunitScope'] = 'false';
+                }
+                //Now perform Add 
+                $trackedEntityAttributeId = $trackedEntityAttribute1->add(json_encode($dataArray1));
+            }
+            if (is_null($trackedEntityAttributeId)) throw new Exception("Algorithm, Tracked Entity AttributeId Could not be found");
+            $index = sizeof($trackedEntityAttributeArray1);
+            $trackedEntityAttributeArray1[$index] = array();
+            $trackedEntityAttributeArray1[$index]['id'] = $trackedEntityAttributeId;
+            $trackedEntityAttributeArray1[$index]['type'] = $valueTypeArray1[$valueTypeDataLine1->getValueAtColumn($header)];
+        }
+        //step 3: Create Program if exists, else based on TrackedEntityAttribute which are not mapped then map
+        echo "\nWorking with Program Creation\n";
+        $program1 = new Program($url, $username, $password);
+        $programId = null;
+        try {
+            $programId = $program1->find($program);
+            //We need to proceed to check if trackedEntityAttributes were all previous added
+        } catch (Exception $e)  {
+            //Now we have to create it
+            $programStructureArray1 = array();
+            $programStructureArray1['name'] = $program;
+            $programStructureArray1['shortName'] = substr($program, 0, 50);
+            $programStructureArray1['created'] = $createdDate;
+            $programStructureArray1['version'] = "2";
+            $programStructureArray1['programType'] = "WITH_REGISTRATION";
+            $programStructureArray1['displayFrontPageList'] = "true";
+            $programStructureArray1['incidentDateLabel'] = "Incident Date";
+            $programStructureArray1['enrollmentDateLabel'] = "Enrollment Date";
+            $programStructureArray1['displayIncidentDate'] = "true";
+            $programStructureArray1['trackedEntity'] = array();
+            $programStructureArray1['trackedEntity']['id'] = $trackedEntityId;
+            $programStructureArray1['programTrackedEntityAttributes'] = array();
+            foreach ($trackedEntityAttributeArray1 as $ds1) {
+                $id = $ds1['id'];
+                $valueType = $ds1['type'];
+                $index = sizeof($programStructureArray1['programTrackedEntityAttributes']);
+                $programStructureArray1['programTrackedEntityAttributes'][$index] = array();
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['sortOrder'] = $index;
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['valueType'] = $valueType;
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['created'] = $createdDate;
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['displayInList'] = "true";
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['trackedEntityAttribute'] = array();
+                $programStructureArray1['programTrackedEntityAttributes'][$index]['trackedEntityAttribute']['id'] = $id;
+            }
+            //Now we can add 
+            $programId = $program1->add(json_encode($programStructureArray1));
+        }
+        if (is_null($programId)) throw new Exception("Algorithm, ProgramId Could not be found");
+        $csvfile1 = null;
+        //EVENT PART
+        $cdir = scandir($inputFolder);
+        foreach ($cdir as $key => $value)   {
+            if (! in_array($value, array(".", "..", ".DS_STORE")))  {
+                $programStageName = DHIS2Push::getResourceNameFromFilename($value, $prefix); //Get Name before prepending folderName
+                $filename = $inputFolder.DIRECTORY_SEPARATOR.$value;
+                $filename = str_replace("//", "/", $filename);
+                if (! is_dir($filename))    {
+                    if ($filename != $registrationFile) {
+                        echo "\nProcessing Program Stage : $programStageName\n";
+                        //BEGIN PROCESSING EVENTS [] FOLLOWUPS
+                        $csvfile1 = new CSVFile($filename, null, $prefix);
+                        echo "\nExecuting File : $filename\n";
+                        $headerLine1 = $csvfile1->getHeaderLine();
+				        if (is_null($headerLine1)) throw new Exception("Algorithm, Empty HeaderLine were returned");
+				        $valueTypeDataLine1 = DataLine::createDataLine($headerLine1, DHIS2Push::$NUM); //Initialized
+                        $dataLines = $csvfile1->getDataLines();
+				        if (is_null($dataLines)) throw new Exception("Algorithm, Empty DataLines were returned");
+				        $headerArray1 = $headerLine1->getArray();
+				        if (sizeof($headerArray1) == 0) throw new Exception("Algorithm, Empty Headers were returned");
+				        $datasize = sizeof($dataLines);
+				        $count = 0;
+				        //We will use these three counters to decide, if the above precision we may correct the valueTypeDataLine1 at the end 
+				        $countTextDataLine1 = DataLine::createDataLine($headerLine1, 0);
+				        $countNumberDataLine1 = DataLine::createDataLine($headerLine1, 0);
+				        $countDateDataLine1 = DataLine::createDataLine($headerLine1, 0);
+				        echo "\nWorking: DataElement DataTypes\n";
+				        echo "\r".Display::progress($count, $datasize, 6, 16);
+				        foreach ($dataLines as $dataLine1)  {
+				            $count++;
+				            echo "\r".Display::progress($count, $datasize, 6, 16);
+				            foreach ($headerArray1 as $header)  {
+				                $dataValue = $dataLine1->getValueAtColumn($header);
+				                if (is_null($dataValue)) $dataValue = "";
+				                $dataValue = trim($dataValue);
+				                if ($dataValue == "" || $dataValue == "---") continue; //Do not count skip to judge 
+				                $dataValueType = DHIS2Push::$NUM; //We might have empty
+                                //NUM->DATETIME->DATE->TEXT 
+				                if (is_numeric($dataValue)) {
+				                    $dataValueType = DHIS2Push::$NUM;
+				                    $countNumberDataLine1->setValueAtColumn($header, intval($countNumberDataLine1->getValueAtColumn($header)) + 1);
+				                } else if (preg_match("/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/", $dataValue) === 1)    {
+				                    $dataValueType = DHIS2Push::$DATETIME;
+				                    $countDateDataLine1->setValueAtColumn($header, intval($countDateDataLine1->getValueAtColumn($header)) + 1);
+				                } else if (preg_match("/^\d{4}-\d{2}-\d{2}$/", $dataValue) === 1)   {
+				                    $dataValueType = DHIS2Push::$DATE;
+				                    $countDateDataLine1->setValueAtColumn($header, intval($countDateDataLine1->getValueAtColumn($header)) + 1);
+				                } else {
+				                    $dataValueType = DHIS2Push::$TEXT;
+				                    $countTextDataLine1->setValueAtColumn($header, intval($countTextDataLine1->getValueAtColumn($header)) + 1);
+				                }
+				                //Now update
+                                if ($dataValueType > $valueTypeDataLine1->getValueAtColumn($header)) $valueTypeDataLine1->setValueAtColumn($header, $dataValueType);
+				            }
+				        }
+				        //Now do Adjustments based on precision
+                        $valueTypeDataLine1 = DHIS2Push::adjustValueTypes($valueTypeDataLine1, $countTextDataLine1, $countNumberDataLine1, $countDateDataLine1, $precision);
+				        //Array to help putting things properly
+                        //Step 2: Creating TrackedEntityAttribute if exists 
+				        //We need to cache id and type
+                        $dataElementArray1 = array();
+				        $count = 0;
+				        $datasize = sizeof($headerArray1);
+				        echo "\nWorking: DataElement Creation\n";
+				        echo "\r".Display::progress($count, $datasize, 6, 16);
+				        foreach ($headerArray1 as $header)  {
+                            $count++;
+				            echo "\r".Display::progress($count, $datasize, 6, 16);
+				            $dataElement1 = new DataElement($url, $username, $password);
+				            $dataElementId = null;
+				            try {
+				                $dataElementId = $dataElement1->find($header);
+				                //Now found, perhaps on the future we need to examine the dataTypes
+                            } catch (Exception $e)  {
+				                //Not Available, better we create it now
+                                $dataArray1 = array();
+				                $dataArray1['name'] = $header;
+                                $dataArray1['shortName'] = substr($header, 0, 50);
+                                $dataArray1['created'] = $createdDate;
+                                $dataArray1['aggregationType'] = "NONE";
+                                $dataArray1['domainType'] = "TRACKER";
+				                $valueType = $valueTypeDataLine1->getValueAtColumn($header);
+				                $dataArray1['valueType'] = $valueTypeArray1[$valueType];
+				                if ($valueType == DHIS2Push::$NUM) $dataArray1['aggregationType'] = "SUM";
+				                //Now perform Add 
+				                $dataElementId = $dataElement1->add(json_encode($dataArray1));
+				            }
+				            if (is_null($dataElementId)) throw new Exception("Algorithm, DataElement Id Could not be found");
+				            $index = sizeof($dataElementArray1);
+				            $dataElementArray1[$index] = array();
+				            $dataElementArray1[$index]['id'] = $dataElementId;
+				            $dataElementArray1[$index]['type'] = $valueTypeArray1[$valueTypeDataLine1->getValueAtColumn($header)];
+				        }
+				        //step 3: Create Program if exists, else based on TrackedEntityAttribute which are not mapped then map
+                        echo "\nWorking with ProgramStage Creation\n";
+                        $programStage1 = new ProgramStage($url, $username, $password);
+				        $programStageId = null;
+				        try {
+				            $programStageId = $programStage1->find($programStageName);
+				            //We need to proceed to check if trackedEntityAttributes were all previous added
+                        } catch (Exception $e)  {
+				            //Now we have to create it
+                            $programStructureArray1 = array();
+                            $programStructureArray1['name'] = $programStageName;
+                            $programStructureArray1['created'] = $createdDate;
+                            $programStructureArray1['executionDateLabel'] = "Execution Label";
+                            $programStructureArray1['repeatable'] = "true";
+                            $programStructureArray1['periodType'] = "Daily";
+                            $programStructureArray1['dueDateLabel'] = "Due Date";
+                            $programStructureArray1['hideDueDate'] = "false";
+				            $programStructureArray1['programStageDataElements'] = array();
+				            foreach ($dataElementArray1 as $ds1) {
+				                $id = $ds1['id'];
+				                $valueType = $ds1['type'];
+				                $index = sizeof($programStructureArray1['programStageDataElements']);
+				                $programStructureArray1['programStageDataElements'][$index] = array();
+                                $programStructureArray1['programStageDataElements'][$index]['sortOrder'] = $index;
+                                $programStructureArray1['programStageDataElements'][$index]['created'] = $createdDate;
+				                $programStructureArray1['programStageDataElements'][$index]['displayInReports'] = "true";
+				                $programStructureArray1['programStageDataElements'][$index]['dataElement'] = array();
+				                $programStructureArray1['programStageDataElements'][$index]['dataElement']['id'] = $id;
+				            }
+				            //Now we can add 
+				            $programStageId = $programStage1->add(json_encode($programStructureArray1));
+				        }
+				        if (is_null($programStageId)) throw new Exception("Algorithm, ProgramStageId Could not be found");
+                        //We need to add this programStage to program
+                        $linkUrl = $url."/api/programs/".$programId."/programStages/".$programStageId;
+                        $linkUrl = str_replace("//", "/", $linkUrl);
+                        $dhis2 = new DHISEngine($linkUrl, $username, $password);
+                        try {
+                            //No data to submit, it will always throw the error, however the work will have been done 
+                            $dhis2->add(false);
+                        } catch (Exception $e)  {
+
+                        }
+                        $csvfile1 = null;
+                        //END PROCESSING EVENTS [] FOLLOWUPS
+                    }
+                }
+            }
+        }
+    }
+    private final static function isAllColumnsExistingInFiles($prefix, $folderName, $listOfAllFiles, $listOfColumns, $listOfFilesToExculde) {
+        $isAvailable = true;
+        if (is_null($folderName)) $folderName = "";
+        foreach ($listOfAllFiles as $key=> $value)  {
+            if (! in_array($value, $listOfFilesToExculde))  {
+                $filename = $folderName.DIRECTORY_SEPARATOR.$value;
+                $filename = str_replace("//", "/", $filename);
+                $filename = trim($filename);
+                if (! is_dir($filename))    {
+                    $headerLine1 = HeaderLine::previewHeader($filename, $prefix);
+                    if (is_null($headerLine1)) throw new Exception("$filename might be an empty file");
+                    $lookArray1 = $headerLine1->getArray();
+                    if (is_null($lookArray1)) throw new Exception("$filename, File found but with empty header");
+                    foreach ($listOfColumns as $column) {
+                        $found = false;
+                        foreach ($lookArray1 as $refColumn) {
+                            if ($column == $refColumn)  {
+                                $found = true; break;
+                            }
+                        }
+                        $isAvailable = $isAvailable && $found;
+                        if (! $isAvailable) {
+                            var_dump($lookArray1);
+                            throw new Exception("$column  is not found in $filename");
+                        }
+                    }
+                }
+            }
+        }
+        return $isAvailable;
+    }
+    private final static function buildLookupFile($prefix, $trackColumn, $orgUnit, $csvfile1, $orgUnitFile, $lookupFile, $lookupSearchColumn, $lookupReplaceColumn)    {
+        if (! is_null($orgUnitFile))    {
+            //Now join the orgUnitFile to lookupCSVFile1 
+            echo "\nBuilding Lookup Files [ Join with Organisation Unit File ]\n";
+            $csvfile1->join(new CSVFile($orgUnitFile, $trackColumn, $prefix), 0);
+        }
+        //Stage 2 do lookups 
+        if (! is_null($lookupFile))   {
+            if (is_null($lookupSearchColumn) || is_null($lookupReplaceColumn)) throw new Exception("LookupSearchColumn or LookupReplaceColumn can not be empty");
+            $headerArray1 = array();
+            $headerArray1[0] = $orgUnit;
+            echo "\nBuilding Lookup File [ Replace with Actual Organisation Units ]\n";
+            $count = $csvfile1->replace($headerArray1, new CSVFile($lookupFile, $lookupSearchColumn, $prefix), $lookupReplaceColumn);
+        }
+        //Add Headers 
+        //Remain with only 
+        //trackColumn,orgUnit,trackedEntityInstance,trackedEntity,enrollment
+        //Maintain trackColumn and orgUnit
+        $updateHeaderArray1 = array();
+        $updateHeaderArray1[0] = $trackColumn;
+        $updateHeaderArray1[1] = $orgUnit;
+        $csvfile1->updateHeaders($updateHeaderArray1);
+        //Now we need to add three more additional headers
+        $updateHeaderArray1 = array();
+        $updateHeaderArray1[0] = "trackedEntityInstance";
+        $updateHeaderArray1[1] = "trackedEntity";
+        $updateHeaderArray1[2] = "enrollment";
+        $csvfile1->addNewColumnsInTheList($updateHeaderArray1);
+        return $csvfile1;
+    }
+    private final static function processEmptyData($valueType, $datavalue)  {
+        date_default_timezone_set("Africa/Dar_es_Salaam");
+        $systemdate = date("Y-m-d");
+        if (is_null($datavalue)) $datavalue = "";
+        if ($datavalue == "")   {
+            if ($valueType == "NUMBER") {
+                $datavalue = 0;
+            } else if ($valueType == "DATE")    {
+                $datavalue = $systemdate;
+            } else if ($valueType == "DATETIME")    {
+                $datavalue = $systemdate." 00:00:00";
+            }
+        }
+        //Perform Now Type Adjustments
+        if (($valueType == "NUMBER") && ! is_numeric($datavalue))   {
+            $datavalue = 0;
+        } else if (($valueType == "DATE") && (! (preg_match("/^\d{4}-\d{2}-\d{2}$/", $datavalue) === 1)))   {
+            if (preg_match("/^\d{4}-\d{2}-\d{2}\s\d{2}:\d{2}:\d{2}$/", $datavalue) === 1)   {
+                //Date Time convert here 
+                $datavalue = DHIS2Push::convertDateTimeToDateOnly($datavalue);
+            } else {
+                $datavalue = $systemdate;
+            }
+        }
+        return $datavalue;
+    }
+    private final static function getValue($valueType, $datavalue)  {
+        //Make sure value matches the required type 
+        //TEXT, DATE and NUMBER
+        // In DATE and NUMBER is where complications are 
+        date_default_timezone_set("Africa/Dar_es_Salaam");
+        $systemdate = date("Y-m-d");
+        if ($valueType == "TEXT") return $datavalue; 
+        if ($valueType == "DATE")   {
+            if (! (preg_match("/^\d{4}-\d{2}-\d{2}$/", $datavalue) === 1))
+                $datavalue = $systemdate; //We need to save ourselves earlier
+        } else if ($valueType == "NUMBER")  {
+            if (! is_numeric($datavalue))   {
+                $datavalue = 0;
+            } 
+            $datavalue = intval($datavalue); //To avoid things like 06 , 0000
+        } else {
+            throw new Exception("Could not understand this value type");
+        }
+        return $datavalue;
+    }
+    private final static function pushData($url, $username, $password, $program, $prefix, $inputFolder, $registrationFile, $trackColumn, $trackedEntityId, $orgUnitFile, $orgUnit, $orgUnitSearchCriteriaArray1, $eventDate, $lookupFile, $lookupSearchColumn, $lookupReplaceColumn, $errorFile, $batch)    {
+        //Step 0 : Time settings
+        date_default_timezone_set("Africa/Dar_es_Salaam");
+        $systemdate = date("Y-m-d");
+        //Step 1: Verify if $trackColumn do exists in all files , before wasting much of your time
+        $listOfColumns = array();
+        $listOfColumns[0] = $trackColumn;
+        $listOfColumns[1] = $eventDate; //Must exists in all of the files
+        $isAvailable = self::isAllColumnsExistingInFiles($prefix, $inputFolder, scandir($inputFolder), $listOfColumns, array(".", "..", ".DS_STORE"));
+        if (! $isAvailable) throw new Exception("$trackColumn is not available for all files");
+        //Step 2: Get programId and trackedEntity
+        $program1 = new Program($url, $username, $password);
+        $programId = $program1->find($program);
+        if (is_null($programId)) throw new Exception("Reference Program were not found, check the name used while CREATE_SCHEMA");
+        
+        //Step 3: Open RegistrationFile, with trackColumn as a reference
+        $csvfile1 = new CSVFile($registrationFile, $trackColumn, $prefix);
+        //Step 4: Build lookupCSVFile1 , use a method on this for good code organisation
+        //          f(trackColumn, orgUnit, csvRegistrationFile, orgUnitFile, lookupFile, lookupSearchColumn, lookupReplaceColumn)
+        //          save [temporarily] with trackColumn, orgUnit, trackedEntityInstance[EMPTY], trackedEntity[EMPTY], enrollment[EMPTY]
+        $lookupCSVFile1 = self::buildLookupFile($prefix, $trackColumn, $orgUnit, $csvfile1, $orgUnitFile, $lookupFile, $lookupSearchColumn, $lookupReplaceColumn);
+        $lookup_temp_filename = "lookup____temp___filename.csv";
+        $lookupCSVFile1->setFilename($lookup_temp_filename);
+        $lookupCSVFile1->save();
+        $lookupCSVFile1 = null;
+        //Step 5: reopen lookuCSVFile1 with trackColumn as a key
+        $lookupCSVFile1 = new CSVFile($lookup_temp_filename, $trackColumn); //Do not put prefix here column should bear their original names
+        //  -- actually we have already added prefix to trackColumn and orgUnit before saving , do not duplicate now 
+        //Step 6: Build errorCSVFile1 , same structure as registrationFile
+        //Reopen registrationFile , because it has been modified in the lookup 
+        $csvfile1 = null;
+        $csvfile1 = new CSVFile($registrationFile, $trackColumn, $prefix);
+        $errorCSVFile1 = new CSVFile(CSVFile::$__CLONE_MODE);
+        $errorDataLines = array(); //Those which will fail we will add in this array
+        //BEGIN TRACKER
+        //Step 7: Build Tracked [TrackedEntityInstance and Enrollment] and fill lookupCSVFile1 appropriately , also update errorFile
+        //Note up to this point csvfile1 and lookupCSVFile1 have the same number of rows and one to one mapping 
+        //We need to cache organisationUnits and trackedEntityAttribute to avoid too much lookups 
+        $organisationUnitArray1 = array();
+        $trackedEntityAttributeArray1 = array();
+        $trackedEntityInstanceArray1 = array();
+        $enrollmentArray1 = array();
+        $headerLine1 = $csvfile1->getHeaderLine();
+        $headerArray1 = $headerLine1->getArray();
+        $dataLines = $csvfile1->getDataLines();
+        $datasize = sizeof($dataLines);
+        $successCount = 0;
+        $orgUnitErrorCount = 0;
+        $trackedEntityAttributeErrorCount = 0;
+        $enrollmentErrorCount = 0;
+        $count = 0;
+        //One by One 
+        echo "\nPush Data [] Attributes\n";
+        echo "\r".Display::progress($count, $datasize, 6, 16);
+        foreach ($dataLines as $dataLine1)  {
+            $count++;
+            //Just to clear
+            echo "\r                                                                               ";
+            echo "\rS[ $successCount ], E[O = $orgUnitErrorCount , T = $trackedEntityAttributeErrorCount , E = $enrollmentErrorCount ]".Display::progress($count, $datasize, 6, 16);
+            //Assume Errors
+            $trackedEntityAttributeErrorOccured = true;
+            $enrollmentErrorOccured = true;
+            $organisationUnitId = null;
+            $attributeArray1 = array();
+            $currentEventDate = null;
+            $keyvalue = trim($dataLine1->getValueAtColumn($trackColumn));
+            if (is_null($keyvalue)) throw new Exception("Track Column [$trackColumn] , not in the Registration File");
+            //Get equivalent line in lookupCSVFile
+            $lookupDataLine1 = $lookupCSVFile1->getDataLine($keyvalue, 0);
+            if (is_null($lookupDataLine1)) throw new Exception("Lookup File1, Tracking Information for Registration is missing");
+            //Working with orgUnit , now fetch from lookupDataLine1 
+            $organisationUnitName = trim($lookupDataLine1->getValueAtColumn($orgUnit));
+            if ($organisationUnitName == "") $organisationUnitName = null;
+            if (is_null($organisationUnitName)) {
+                $errorDataLines[sizeof($errorDataLines)] = $dataLine1;
+                //echo "[1] : Org Unit Name : $organisationUnitName :".$e->getMessage(); 
+                //die($e->getMessage()); //h788
+                $orgUnitErrorCount++;  
+                continue;
+            }
+            if (isset($organisationUnitArray1[$organisationUnitName])) $organisationUnitId = $organisationUnitArray1[$organisationUnitName];
+            if (is_null($organisationUnitId))   {
+                //Did not find any 
+                $organisationUnit1 = new OrganisationUnit($url, $username, $password);
+                try {
+                    //var_dump($orgUnitSearchCriteriaArray1);
+                    $organisationUnitId = $organisationUnit1->findSpecial($organisationUnitName, $orgUnitSearchCriteriaArray1);
+                    //cache the results , even if it is null , so we should waste time next time 
+                    $organisationUnitArray1[$organisationUnitName] = $organisationUnitId;
+                    if (is_null($organisationUnitId)) throw new Exception("Organisation Unit can not be pulled");
+                    //For safety , we must make sure this organisationUnit is assigned to the program before pushing data
+                    //otherwise it will be a disaster
+                    //Just link, even if it were link
+                    $linkUrl = $url."/api/programs/".$programId."/organisationUnits/".$organisationUnitId;
+                    $linkUrl = str_replace("//", "/", $linkUrl);
+                    $dhis2 = new DHISEngine($linkUrl, $username, $password);
+                    try {
+                        //It will always throw exception, whether linked or not
+                        //if already linked it will not duplicate
+                        //No data to submit
+                        $dhis2->add(false);
+                    } catch (Exception $e)  {
+                        //Always it will land here, do not worry
+                    }
+                } catch (Exception $e)  {
+                    //There were problem, this line were not added 
+                    //echo "[2] : Org Unit Name : $organisationUnitName :".$e->getMessage(); 
+                    //die($e->getMessage()); //h788
+                    $errorDataLines[sizeof($errorDataLines)] = $dataLine1;
+                    $orgUnitErrorCount++;
+                    continue;
+                }
+            }
+            //Building Important Arrays 
+            $trackedEntityInstanceArray1['orgUnit'] = $organisationUnitId;
+            $trackedEntityInstanceArray1['trackedEntity'] = $trackedEntityId;
+            //$trackedEntityInstanceArray1['created'] = $systemdate;
+
+            //$enrollmentArray1['created'] = $systemdate;
+            $enrollmentArray1['trackedEntity'] = $trackedEntityId;
+            $enrollmentArray1['program'] = $programId;
+            //$enrollmentArray1['status'] = "ACTIVE";
+            $enrollmentArray1['incidentDate'] = $systemdate;
+            $enrollmentArray1['enrollmentDate'] = $systemdate;
+            $enrollmentArray1['orgUnit'] = $organisationUnitId;
+            //$enrollmentArray1['completedDate'] = $systemdate;
+            
+            foreach ($headerArray1 as $header)  {
+                $datavalue = trim($dataLine1->getValueAtColumn($header));
+                $trackedEntityAttributeId = null;
+                $valueType = null;
+                if (isset($trackedEntityAttributeArray1[$header]))  {
+                    $trackedEntityAttributeId = $trackedEntityAttributeArray1[$header]['id'];
+                    $valueType = $trackedEntityAttributeArray1[$header]['type'];
+                } else {
+                    //Not found , now proceed from here 
+                    $trackedEntityAttribute1 = new TrackedEntityAttribute($url, $username, $password);
+                    $trackedEntityAttributeId = $trackedEntityAttribute1->find($header);
+                    //Now set , even if not found so to save time next time 
+                    $trackedEntityAttributeArray1[$header] = array();
+                    $trackedEntityAttributeArray1[$header]['id'] = $trackedEntityAttributeId;
+                    $trackedEntityAttributeArray1[$header]['type'] = "TEXT"; //we have not checked 
+                    if (is_null($trackedEntityAttributeId)) continue; // proceed with other headers
+                    //Extract valueType 
+                    $valueType = $trackedEntityAttribute1->getPropertyValue($trackedEntityAttributeId, "valueType");
+                    $trackedEntityAttributeArray1[$header]['type'] = $valueType;
+                }
+                //Dealing with Empties
+                $datavalue = self::processEmptyData($valueType, $datavalue);
+                //Now get value as specified in valueType 
+                $datavalue = self::getValue($valueType, $datavalue);
+                //Now prepare attributes 
+                $index = sizeof($attributeArray1);
+                $attributeArray1[$index] = array();
+                $attributeArray1[$index]['attribute'] = $trackedEntityAttributeId;
+                $attributeArray1[$index]['value'] = $datavalue;
+                //$attributeArray1[$index]['storedBy'] = $username;
+                //Now save for currentEventDate
+                //echo "[ $header , $eventDate , $valueType ] \n";
+                if ($header == $eventDate)  {
+                    if ($valueType == "DATE")   {
+                        $currentEventDate = $datavalue; //kd788
+                    }
+                }
+            }
+            //Now we have eventDate too 
+            if (! is_null($currentEventDate))   {
+                //$trackedEntityAttributeArray1['created'] = $currentEventDate;
+                //$enrollmentArray1['created'] = $currentEventDate;
+                $enrollmentArray1['incidentDate'] = $currentEventDate;
+                $enrollmentArray1['enrollmentDate'] = $currentEventDate;
+            }
+            //Now proceed 
+            $trackedEntityInstanceArray1['attributes'] = $attributeArray1;
+            //We need to push Now 
+            $lookupDataLine1->setValueAtColumn("trackedEntity", $trackedEntityId);
+            $trackedEntityInstanceId = null;
+            $trackedEntityInstance1 = new TrackedEntityInstance($url, $username, $password);
+            $enrollmentId = null;
+            try {
+                //echo "\n\n".json_encode($trackedEntityAttributeArray1)."\n\n";
+                $trackedEntityInstanceId = $trackedEntityInstance1->add(json_encode($trackedEntityInstanceArray1));
+                if (is_null($trackedEntityInstanceId)) throw new Exception("Could not build tracked Entity Instance");
+                $trackedEntityAttributeErrorOccured = false;
+                $lookupDataLine1->setValueAtColumn("trackedEntityInstance", $trackedEntityInstanceId);
+                //echo "\n$trackedEntityInstanceId\n";
+                //Now finalizing with enrollment 
+                $enrollmentArray1['trackedEntityInstance'] = $trackedEntityInstanceId;
+                $enrollment1 = new Enrollment($url, $username, $password);
+                //echo "\n\n".json_encode($enrollmentArray1)."\n\n";
+                //Recovered from this point
+                $enrollmentId = $enrollment1->add(json_encode($enrollmentArray1));
+                //For consistency just throw in case error
+                if (is_null($enrollmentId)) throw new Exception("Could not build Enrollment Instance");
+                $enrollmentErrorOccured = false;
+                $lookupDataLine1->setValueAtColumn("enrollment", $enrollmentId);
+            } catch (Exception $e)  {
+                //In-case of uniqueness , this will be logged
+                //echo "[ 3 ] [TrackedEntityInstanceId, enrollmentId] : [ $trackedEntityInstanceId, $enrollmentId ]".$e->getMessage();
+                die($e->getMessage());
+                $errorDataLines[sizeof($errorDataLines)] = $dataLine1; //perhaps you are trying to push one of trackedEntityAttribute which is unique and already exists
+                //Now setting counters properly
+                if ($trackedEntityAttributeErrorOccured) $trackedEntityAttributeErrorCount++;
+                else if ($enrollmentErrorOccured) $enrollmentErrorCount++;
+                continue;
+            }
+            //Default
+           $successCount++;
+        }
+        //Step 8: Save errorFile 
+        $errorCSVFile1->assignData($errorFile, $errorDataLines, $csvfile1->getHeaderLine());
+        $errorCSVFile1->usePreservedHeaderLine(); //We need to use preseved HeaderLine while saving 
+        $errorCSVFile1->save();
+        $errorCSVFile1 = null;
+        //Step 9: Flush csvRegistrationFile, we no longer need it, all necessary info are in lookupCSVFile1
+        $csvfile1 = null;
+        //BEGIN EVENT
+        //Step 10. Traverse the folder, for all files which are not registrationFile DO 
+        $cdir = scandir($inputFolder);
+        $lookupDataLines = $lookupCSVFile1->getDataLines();
+        if (is_null($lookupDataLines)) throw new Exception("Followup, Lookup Data Lines are null");
+        $lookupHeaderLine1 = $lookupCSVFile1->getHeaderLine();
+        if (is_null($lookupHeaderLine1)) throw new Exception("Followup, Lookup Header Line is null");
+        $lookupHeaderArray1 = $lookupHeaderLine1->getArray();
+        if (is_null($lookupHeaderArray1)) throw new Exception("Followup, Lookup Header present but content is empty");
+        $lookupSize = sizeof($lookupDataLines);
+        echo "\nPushing EVENTs Data\n";
+        foreach ($cdir as $key => $value)   {
+            if (! in_array($value, array(".", "..", ".DS_STORE")))  {
+                $programStageName = DHIS2Push::getResourceNameFromFilename($value, $prefix);
+                $filename = $inputFolder.DIRECTORY_SEPARATOR.$value;
+                $filename = str_replace("//", "/", $filename);
+                if (! is_dir($filename))    {
+                    if ($filename != $registrationFile) {
+                        $dataElementArray1 = array();
+                        $eventsArray1 = array();
+                        $eventsArray1['events'] = array();
+                        //Step 10.1 Get programStageId from file as well build followupCSVFile1 for this file [using trackColumn as a key]
+                        $programStage1 = new ProgramStage($url, $username, $password);
+                        $programStageId = $programStage1->find($programStageName);
+                        if (is_null($programStageId)) throw new Exception("Reference Program Stage [ $programStageName ] could not be fetched");
+                        //Creating Followup csvfile
+                        $csvfile1 = new CSVFile($filename, $trackColumn, $prefix);
+                        $headerLine1 = $csvfile1->getHeaderLine();
+                        if (is_null($headerLine1)) throw new Exception("Followup , HeaderLine returned Empty");
+                        $headerArray1 = $headerLine1->getArray();
+                        if (is_null($headerArray1)) throw new Exception("Followup, HeaderLine found , but returned an empty content");
+                        //Step 10.2 Use lookupCSVFile1 as a controller, for each dataLines in lookupCSVFile1 
+                        echo "\nProcessing file $filename\n";
+                        $count = 0;
+                        echo "\r".Display::progress($count, $lookupSize, 6, 16);
+                        $pendingDataSubmission = false;
+                        foreach ($lookupDataLines as $lookupDataLine1)  {
+                            $count++;
+                            if (($count % $batch) == 0) {
+                                $pendingDataSubmission = true;
+                            }
+                            echo "\r".Display::progress($count, $lookupSize, 6, 16);
+                            //Extract from lookupDataLine1 
+                            $organisationUnitName = $lookupDataLine1->getValueAtColumn($orgUnit);
+                            if (! isset($organisationUnitArray1[$organisationUnitName])) continue; //Do Not Waste time
+                            $organisationUnitId = $organisationUnitArray1[$organisationUnitName];
+                            //Perhaps null were stored
+                            if (is_null($organisationUnitId)) continue;
+                            $trackedEntityInstanceId = $lookupDataLine1->getValueAtColumn('trackedEntityInstance');
+                            if (is_null($trackedEntityAttributeId)) continue;
+                            $enrollmentId = $lookupDataLine1->getValueAtColumn('enrollment');
+                            if (is_null($enrollmentId)) continue;
+                            //      10.2.1 Get all matched columns in the followupCSVFile1 
+                            $trackColumnValue = $lookupDataLine1->getValueAtColumn($trackColumn);
+                            if (is_null($trackColumnValue)) continue;
+                            //Now dataLines
+                            $followupDataLines = $csvfile1->getSelectedDataLines($trackColumnValue);
+                            if (is_null($followupDataLines)) continue; //None found
+                            //      10.2.2 Build Event Appropriately
+                            foreach ($followupDataLines as $followupDataLine1)  {
+                                $currentEventDate = null;
+                                $eventArray1 = array();
+                                $eventArray1['program'] = $programId;
+                                $eventArray1['programStage'] = $programStageId;
+                                $eventArray1['status'] = "COMPLETED";
+                                $eventArray1['enrollment'] = $enrollmentId;
+                                $eventArray1['enrollmentStatus'] = "ACTIVE";
+                                $eventArray1['orgUnit'] = $organisationUnitId;
+                                $eventArray1['trackedEntityInstance'] = $trackedEntityInstanceId;
+                                $eventArray1['eventDate'] = $systemdate;
+                                $eventArray1['dueDate'] = $systemdate;
+                                $eventArray1['storedBy'] = $username;
+                                $dataValuesArray1 = array();
+                                foreach ($headerArray1 as $header)   {
+                                    $datavalue = $followupDataLine1->getValueAtColumn($header);
+                                    $dataElementId = null;
+                                    $valueType = null;
+                                    if (isset($dataElementArray1[$header])) {
+                                        $dataElementId = $dataElementArray1[$header]['id'];
+                                        $valueType = $dataElementArray1[$header]['type'];
+                                    } else {
+                                        //Now Proceed from here
+                                        $dataElement1 = new DataElement($url, $username, $password);
+                                        $dataElementId = $dataElement1->find($header);
+                                        //Now set , even if not found so to save time next time 
+                                        $dataElementArray1[$header] = array();
+                                        $dataElementArray1[$header]['id'] = $dataElementId;
+                                        $dataElementArray1[$header]['type'] = "TEXT";
+                                        if (is_null($dataElementId)) continue;
+                                        //Extract valueType 
+                                        $valueType = $dataElement1->getPropertyValue($dataElementId, "valueType");
+                                        $dataElementArray1[$header]['type'] = $valueType;
+                                    }
+                                    //Now dealing with empties
+                                    $datavalue = self::processEmptyData($valueType, $datavalue);
+                                    //Now make sure the value matches the submitted value
+                                    $datavalue = self::getValue($valueType, $datavalue);
+                                    //Now prepare dataValues
+                                    $index = sizeof($dataValuesArray1);
+                                    $dataValuesArray1[$index] = array();
+                                    $dataValuesArray1[$index]['dataElement'] = $dataElementId;
+                                    $dataValuesArray1[$index]['value'] = $datavalue;
+                                    //Now save for currentEventDate
+                                    if ($header == $eventDate)  {
+                                        if ($valueType == "DATE")   {
+                                            $currentEventDate = $datavalue;
+                                        }
+                                    }
+                                }
+                                if (! is_null($currentEventDate)) $eventArray1['eventDate'] = $currentEventDate;
+                                $eventArray1['dataValues'] = $dataValuesArray1;
+                                $eventsArray1['events'][sizeof($eventsArray1['events'])] = $eventArray1;
+                                if ($pendingDataSubmission) {
+                                    $event1 = new Event($url, $username, $password);
+                                    try {
+                                        $event1->add(json_encode($eventsArray1));
+                                    } catch (Exception $e)  {
+
+                                    }
+                                    $eventsArray1['events'] = null;
+                                    $eventsArray1['events'] = array();
+                                    $pendingDataSubmission = false;
+                                }
+                            }
+                        }
+                        if (sizeof($eventsArray1['events']) > 0)    {
+                            //Submit remaining
+                            $event1 = new Event($url, $username, $password);
+                            try {
+                                $event1->add(json_encode($eventsArray1));
+                            } catch (Exception $e)  {
+
+                            }
+                            $eventsArray1 = null;
+                        }
+                        //end.step.10.2
+                        //Step 10.3 Flush the followupCSVFile1 created in 10.1 above
+                        $csvfile1 = null;
+                    }
+                }
+            }
+        }
+        //end.Step.10 
+        unlink($lookup_temp_filename);
+    }
+    public final static function execute($url, $username, $password, $action, $program, $prefix, $inputFolder, $registrationFile, $uniqueColumn, $trackColumn, $trackedEntity, $orgUnitFile, $orgUnit, $orgUnitSearchCriteriaArray1, $eventDate, $lookupFile, $lookupSearchColumn, $lookupReplaceColumn, $errorFile, $precision, $batch)    {
+        if ($batch <= 0) throw new Exception("Error, batch must be greater than zero");
+        //we need to have time with us 
+        $trackColumn = HeaderLine::getCorrectHeader(null, $trackColumn, $prefix);
+        $eventDate = HeaderLine::getCorrectHeader(null, $eventDate, $prefix);
+        $orgUnit = HeaderLine::getCorrectHeader(null, $orgUnit, $prefix);
+        if (! is_null($uniqueColumn)) $uniqueColumn = HeaderLine::getCorrectHeader(null, $uniqueColumn, $prefix);
+        if (! is_null($lookupSearchColumn)) $lookupSearchColumn = HeaderLine::getCorrectHeader(null, $lookupSearchColumn, $prefix);
+        if (! is_null($lookupReplaceColumn)) $lookupReplaceColumn = HeaderLine::getCorrectHeader(null, $lookupReplaceColumn, $prefix);
+        $trackedEntityId = null;
+        $trackedEntity1 = new TrackedEntity($url, $username, $password);
+        $trackedEntityId = $trackedEntity1->find($trackedEntity);
+        if (is_null($trackedEntityId)) throw new Exception("Tracked Entity Entity [ $trackedEntity ] , could not be found");
+        //Can Proceed Now
+        if (is_null($trackedEntityId)) throw new Exception("Could not get reference to Tracke Entity");
+        if ($action == "CREATE_SCHEMA") {
+            self::createSchema($url, $username, $password, $program, $prefix, $inputFolder, $registrationFile, $uniqueColumn, $trackedEntityId, $precision);
+        } else if ($action == "PUSH_DATA")  {
+            self::pushData($url, $username, $password, $program, $prefix, $inputFolder, $registrationFile, $trackColumn, $trackedEntityId, $orgUnitFile, $orgUnit, $orgUnitSearchCriteriaArray1, $eventDate, $lookupFile, $lookupSearchColumn, $lookupReplaceColumn, $errorFile, $batch);
+        } else {
+            throw new Exception("Unknown Action");
+        }
+    }
+}
+?>

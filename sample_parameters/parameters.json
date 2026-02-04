@@ -1,0 +1,55 @@
+{
+    "comments": "data-lookup: We need to lookup this, data-uuid: The returned value after lookup is an org-unit-id not a name, so no need to fetch from DHIS2",
+    "support-files":    {
+        "lookup-data": {
+            "lookup-file" : "delta-force/supportfiles/lookups/commcare_dhis_lookup.csv",
+            "lookup-search-column": "location_id",
+            "lookup-replace-column": "name"
+        }
+    },
+    "username": "ndimangwa",
+    "password": "uuid_maximize@2019",
+    "host":"training.delta-forcedb.org:8080/dhis",
+    "prefix": "C100",
+    "program": "C100 COMMCARE HXB INDIVIDUAL",
+    "event-date": [
+        {
+            "column": "eventDate"
+        },{
+            "column": "received_on"
+        }
+    ],
+    "event-date-limits":    {
+        "lower-limit": "2019-01-01",
+        "upper-limit": "2019-04-04",
+        "default-date": "2019-03-01"
+    },
+    "org-unit-structure":   {
+        "data-column": "ward",
+        "data-lookup": "1",
+        "data-uuid": "0",
+        "level": "4",
+        "parent":   {
+            "data-column": "district",
+            "data-lookup": "1",
+            "data-uuid": "0",
+            "level": "3",
+            "parent": {
+                "data-column": "region",
+                "data-lookup": "1",
+                "data-uuid": "0",
+                "level": "2",
+                "parent": {
+                    "data-lookup": "0",
+                    "data-uuid": "0",
+                    "level": "1",
+                    "name":"MOH - Tanzania"
+                }
+            }
+        }
+    },
+    "error-file": "failed/failed.csv",
+    "input-file": "data/hxb_individual_joined.csv",
+    "precision": "80",
+    "batch": "200" 
+}
